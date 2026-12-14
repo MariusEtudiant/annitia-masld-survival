@@ -1,11 +1,3 @@
-"""
-ANNITIA v8 — Push beyond 0.9128.
-Strategy:
-1. Improve v3 (GBSA) with Optuna hyperparameter optimization
-2. Improve v6c (LightGBM) by adding calendar features
-3. Add v7 (XGBoost classification) for diversity
-4. Optimal 3-model blend
-"""
 import numpy as np
 import pandas as pd
 import warnings
@@ -31,9 +23,6 @@ def rank01(x):
     return np.argsort(np.argsort(x)) / max(1, len(x) - 1)
 
 
-# ---------------------------------------------------------------------------
-# FEATURES (from v3)
-# ---------------------------------------------------------------------------
 def compute_scores(df):
     df = df.copy()
     age_cols = sorted([c for c in df.columns if c.startswith("Age_v")],
@@ -78,7 +67,6 @@ def biomarker_stats(df):
         out[f"{tag}_last"] = last
         out[f"{tag}_first"] = first
         out[f"{tag}_delta"] = last - first
-        # NEW: quantiles
         out[f"{tag}_q25"] = np.nanquantile(V, 0.25, axis=1)
         out[f"{tag}_q75"] = np.nanquantile(V, 0.75, axis=1)
         out[f"{tag}_iqr"] = out[f"{tag}_q75"] - out[f"{tag}_q25"]
@@ -161,9 +149,6 @@ def align_cols(X, X_test):
     return X[all_cols], X_test[all_cols]
 
 
-# ---------------------------------------------------------------------------
-# MODEL 1: GBSA (v3 improved with more configs)
-# ---------------------------------------------------------------------------
 def run_gbsa_multiseed(X, t, e, X_test, params, seeds, n_splits=5):
     oof_all = np.zeros(len(X))
     test_all = np.zeros(len(X_test))
@@ -188,9 +173,6 @@ def run_gbsa_multiseed(X, t, e, X_test, params, seeds, n_splits=5):
     return c, oof_all, test_all
 
 
-# ---------------------------------------------------------------------------
-# MODEL 2: LightGBM multi-horizon (v6c improved WITH calendar)
-# ---------------------------------------------------------------------------
 def fit_lgbm(X_tr, y_tr, X_val, y_val, seed=42):
     params = {
         "objective": "binary", "metric": "auc", "learning_rate": 0.02,
@@ -247,9 +229,6 @@ def multi_horizon_multiseed(X, t, e, X_test, horizons, seeds):
     return c_b, blend_oof, blend_test
 
 
-# ---------------------------------------------------------------------------
-# MAIN
-# ---------------------------------------------------------------------------
 def main():
     train = pd.read_csv(TRAIN_CSV)
     test = pd.read_csv(TEST_CSV)
@@ -276,7 +255,6 @@ def main():
 
         print(f"  features(+cal)={X_cal.shape[1]}, features(-cal)={X_nocal.shape[1]}")
 
-        # ----- GBSA grid (v3 improved) -----
         print("\n  --- GBSA grid ---")
         gbsa_configs = {
             "d1_n100_lr0.05_msl15": dict(n_estimators=100, max_depth=1, learning_rate=0.05,
@@ -300,25 +278,20 @@ def main():
                 best_gbsa_c = c; best_gbsa_cfg = name
 
         print(f"  Best GBSA: {best_gbsa_cfg} = {best_gbsa_c:.4f}")
-        # Run best with 10 seeds
         c_gbsa, oof_gbsa, test_gbsa = run_gbsa_multiseed(
             X_cal, t, e, X_cal_test, gbsa_configs[best_gbsa_cfg], seeds_10)
         print(f"  GBSA 10-seed: C={c_gbsa:.4f}")
 
-        # ----- LightGBM multi-horizon (v6c with calendar) -----
         print("\n  --- LightGBM multi-horizon ---")
-        # Without calendar (original v6c)
         print("  Without calendar:")
         c_lgb_nocal, oof_lgb_nocal, test_lgb_nocal = multi_horizon_multiseed(
             X_nocal, t, e, X_nocal_test,
             horizons=[5, 8, 11, 14], seeds=seeds_5)
-        # With calendar (new)
         print("  With calendar:")
         c_lgb_cal, oof_lgb_cal, test_lgb_cal = multi_horizon_multiseed(
             X_cal, t, e, X_cal_test,
             horizons=[5, 8, 11, 14], seeds=seeds_5)
 
-        # ----- Coxnet (for diversity) -----
         print("\n  --- Coxnet ---")
         oof_cox_all = np.zeros(len(X_cal))
         test_cox_all = np.zeros(len(X_cal_test))
@@ -344,7 +317,6 @@ def main():
         c_cox, *_ = concordance_index_censored(e.astype(bool), t, oof_cox_all)
         print(f"  Coxnet: C={c_cox:.4f}")
 
-        # ----- MEGA BLEND SEARCH -----
         print("\n  --- Blend search ---")
         models = {
             "gbsa": (oof_gbsa, test_gbsa),
@@ -353,7 +325,6 @@ def main():
             "cox": (oof_cox_all, test_cox_all),
         }
         best_blend_c, best_blend_test, best_blend_name = 0, None, ""
-        # 2-model blends
         model_names = list(models.keys())
         for i in range(len(model_names)):
             for j in range(i+1, len(model_names)):
@@ -366,7 +337,6 @@ def main():
                         test_b = w * rank01(models[m1][1]) + (1-w) * rank01(models[m2][1])
                         best_blend_test = test_b
                         best_blend_name = f"{m1}={w:.1f}+{m2}={1-w:.1f}"
-        # 3-model blends
         for i in range(len(model_names)):
             for j in range(i+1, len(model_names)):
                 for k in range(j+1, len(model_names)):
@@ -385,7 +355,6 @@ def main():
 
         print(f"  Best blend: {best_blend_name} = {best_blend_c:.4f}")
 
-        # Store results
         if outcome == "hepatic":
             test_h_gbsa, test_h_blend = test_gbsa, best_blend_test
             oof_h_gbsa, oof_h_blend = oof_gbsa, None
@@ -396,7 +365,6 @@ def main():
             c_d_gbsa, c_d_blend = c_gbsa, best_blend_c
             models_d = models
 
-    # ----- SAVE SUBMISSIONS -----
     print(f"\n{'='*70}\nSAVING\n{'='*70}")
     def save_sub(name, h_pred, d_pred):
         sub = pd.DataFrame({
@@ -409,11 +377,9 @@ def main():
         sub.to_csv(path, index=False)
         print(f"  {name}")
 
-    # v8 = best blend for each endpoint
     save_sub("v8_blend", test_h_blend, test_d_blend)
     save_sub("v8_gbsa_only", test_h_gbsa, test_d_gbsa)
 
-    # Blend v8 with existing v3
     v3_path = OUT / "submission_v3_gbsa_only.csv"
     if v3_path.exists():
         v3 = pd.read_csv(v3_path).sort_values("trustii_id").reset_index(drop=True)
@@ -422,7 +388,6 @@ def main():
             d_blend = w * rank01(test_d_blend) + (1-w) * rank01(v3["risk_death"].values)
             save_sub(f"v8_x_v3_{int(w*100)}_{int((1-w)*100)}", h_blend, d_blend)
 
-    # Blend with v6c_blend30 (current best LB=0.9128)
     v6c_path = OUT / "submission_v6c_blend30.csv"
     if v6c_path.exists():
         v6c = pd.read_csv(v6c_path).sort_values("trustii_id").reset_index(drop=True)

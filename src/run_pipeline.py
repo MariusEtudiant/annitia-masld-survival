@@ -1,8 +1,3 @@
-"""
-ANNITIA Challenge 2026 — Orchestrateur v3 (anti-overfitting).
-python -m src.run_pipeline
-MIT License.
-"""
 from __future__ import annotations
 
 import json
@@ -36,36 +31,29 @@ def run_endpoint(train_raw, test_raw, outcome: str):
     print(f" Endpoint: {outcome.upper()}")
     print("=" * 78)
 
-    # 1) Cibles
     df_valid, y, mask = prepare_survival_targets(train_raw, outcome=outcome)
     t = y["Time_years"].astype(float)
     e = y[y.dtype.names[0]].astype(int)
     print(f"  patients: {len(df_valid)}  events: {e.sum()} ({100*e.mean():.1f}%)")
 
-    # 2) Features
     X_train = build_features(df_valid, outcome=outcome, mask_post_event=True)
     X_test  = build_features(test_raw, outcome=None, mask_post_event=False)
     X_train, X_test = align_columns(X_train, X_test)
     print(f"  features brutes: {X_train.shape[1]}")
 
-    # 3) Imputation cohérente (médianes du train appliquées au test)
     X_train, X_test, _ = impute_consistent(X_train, X_test)
 
-    # 4) Sélection de features par C-index univarié
     selected = select_features_by_cindx(X_train, t, e, min_abs_delta=0.04)
     print(f"  features sélectionnées: {len(selected)} (seuil |C-0.5| > 0.04)")
     X_train = X_train[selected]
     X_test  = X_test[selected]
 
-    # 5) Checks anti-fuite
     run_all_checks(X_train, X_test, t)
 
-    # 6) Multi-seed ensemble
     test_pred, mean_oof, all_oof = multi_seed_ensemble(
         X_train, t, e, X_test, seeds=MULTI_SEEDS, verbose=True,
     )
 
-    # 7) Importance
     print(f"\n[explain] permutation importance for {outcome}...")
     final_model, X_imp, y_full = fit_final_model(X_train, t, e, seed=SEED)
     shap_report(final_model, X_imp, t, e, outcome=outcome)

@@ -1,4 +1,3 @@
-"""Stacking meta-learner : remplace l'agrégation par poids."""
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 from sksurv.linear_model import CoxPHSurvivalAnalysis
@@ -13,10 +12,6 @@ def stack_predictions(
     t: np.ndarray,
     ranked: bool = True,
 ):
-    """
-    Apprend un Cox PH sur les OOF des modèles de base + leurs interactions.
-    Retourne les prédictions finales (OOF et test).
-    """
     keys = sorted(oof_preds.keys())
 
     def _stack_features(preds_dict):
@@ -27,7 +22,6 @@ def stack_predictions(
                 v = (np.argsort(np.argsort(v)) / max(1, len(v) - 1))
             cols.append(v)
         Z = np.column_stack(cols)
-        # interactions pairwise
         for i in range(len(keys)):
             for j in range(i+1, len(keys)):
                 Z = np.column_stack([Z, cols[i] * cols[j]])
@@ -37,7 +31,7 @@ def stack_predictions(
     Z_test = _stack_features(test_preds)
 
     y = Surv.from_arrays(event=e.astype(bool), time=t)
-    meta = CoxPHSurvivalAnalysis(alpha=0.5)   # léger ridge
+    meta = CoxPHSurvivalAnalysis(alpha=0.5)
     meta.fit(Z_oof, y)
 
     oof_final = meta.predict(Z_oof)

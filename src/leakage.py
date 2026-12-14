@@ -1,7 +1,3 @@
-"""
-ANNITIA — Checks anti-fuite à lancer avant l'entraînement.
-MIT License.
-"""
 import numpy as np
 import pandas as pd
 
@@ -19,8 +15,6 @@ def check_no_last_observed_age(X: pd.DataFrame, name: str = "X"):
 
 
 def check_no_age_vk_columns(X: pd.DataFrame, name: str = "X"):
-    """Age_v1..Age_v22 encodent le calendrier des visites et sont utilisés
-    pour le calcul des slopes UNIQUEMENT ; ils ne doivent pas rester dans X."""
     bad = [c for c in X.columns if c.startswith("Age_v")]
     assert not bad, f"[LEAK] {name} contient des Age_v* : {bad[:5]}..."
 

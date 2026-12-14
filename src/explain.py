@@ -1,7 +1,3 @@
-"""
-ANNITIA — Explicabilité (SHAP + permutation) pour le scoring qualitatif.
-MIT License.
-"""
 from __future__ import annotations
 
 import matplotlib.pyplot as plt
@@ -16,7 +12,6 @@ from .config import SEED, OUT
 
 
 def fit_final_model(X, t, e, seed=SEED):
-    """Ré-entraîne un GBSA sur tout le train pour l'analyse d'importance."""
     imputer = SimpleImputer(strategy="median")
     X_imp = pd.DataFrame(imputer.fit_transform(X), columns=X.columns)
     y = Surv.from_arrays(event=e.astype(bool), time=t)
@@ -31,12 +26,7 @@ def fit_final_model(X, t, e, seed=SEED):
 
 def permutation_importance_survival(model, X_imp, t, e, n_repeats=3, seed=SEED,
                                     top_k: int = 60):
-    """
-    Permutation importance sur le C-index. Agnostique au modèle et fiable.
-    Calculée seulement sur les `top_k` features les plus variables pour la vitesse.
-    """
     rng = np.random.default_rng(seed)
-    # focus sur les features non-constantes les plus variables
     variances = X_imp.var().sort_values(ascending=False)
     cols = variances.head(top_k).index.tolist()
 
@@ -60,12 +50,6 @@ def permutation_importance_survival(model, X_imp, t, e, n_repeats=3, seed=SEED,
 
 def shap_report(model, X_imp: pd.DataFrame, t, e, outcome: str,
                 max_display: int = 20, sample: int = 300):
-    """
-    Produit :
-      - permutation_importance_<outcome>.csv
-      - permutation_importance_<outcome>.png (top 20)
-      - shap_summary_<outcome>.png + .csv (si SHAP dispo)
-    """
     print(f"[importance] permutation importance for {outcome}...")
     imp = permutation_importance_survival(model, X_imp, t, e)
 
@@ -83,14 +67,12 @@ def shap_report(model, X_imp: pd.DataFrame, t, e, outcome: str,
     plt.close()
     print(f"[importance] {path_png.name} + {path_csv.name}")
 
-    # --- SHAP (optionnel) ---
     try:
         import shap
         if len(X_imp) > sample:
             X_sample = X_imp.sample(sample, random_state=SEED).reset_index(drop=True)
         else:
             X_sample = X_imp.copy().reset_index(drop=True)
-        # top 40 features pour limiter le coût
         cols = imp["feature"].head(40).tolist()
         explainer = shap.Explainer(model.predict, X_sample[cols])
         sv = explainer(X_sample[cols])

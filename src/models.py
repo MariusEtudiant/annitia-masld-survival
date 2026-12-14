@@ -1,12 +1,3 @@
-"""
-ANNITIA — Modèles de survie (v3 — anti-overfitting).
-MIT License.
-
-Changements v3 :
-- Poids d'ensemble optimisés GLOBALEMENT sur tous les OOF (pas par fold)
-- Modèles plus simples (max_depth réduit, plus de régularisation)
-- Multi-seed avec 5 seeds
-"""
 from __future__ import annotations
 
 import numpy as np
@@ -27,9 +18,6 @@ from sksurv.util import Surv
 from .config import SEED, N_SPLITS
 
 
-# ---------------------------------------------------------------------------
-# GBSA — plus conservateur pour généraliser
-# ---------------------------------------------------------------------------
 def fit_gbsa(X_tr, t_tr, e_tr, params=None, seed=SEED):
     default = dict(
         loss="coxph",
@@ -57,9 +45,6 @@ def gbsa_predict(pipe, X):
     return pipe.predict(X)
 
 
-# ---------------------------------------------------------------------------
-# XGBoost Cox — plus régularisé
-# ---------------------------------------------------------------------------
 def fit_xgb_cox(X_tr, t_tr, e_tr, X_val=None, t_val=None, e_val=None, params=None, seed=42):
     t_safe = np.maximum(t_tr, 1e-3)
     y_cox = np.where(e_tr == 1, t_safe, -t_safe)
@@ -102,15 +87,10 @@ def xgb_predict_risk(model, X):
     return model.predict(xgb.DMatrix(X))
 
 
-# ---------------------------------------------------------------------------
-# Coxnet
-# ---------------------------------------------------------------------------
 def fit_coxnet(X_tr, t_tr, e_tr, l1_ratio: float = 0.5, seed: int = SEED):
-    """Coxnet avec sélection d'alpha par CV interne 3-fold."""
     from sklearn.model_selection import StratifiedKFold
     y = Surv.from_arrays(event=e_tr.astype(bool), time=t_tr)
 
-    # 1. Path d'alphas
     pipe_path = Pipeline([
         ("imp", SimpleImputer(strategy="median")),
         ("sc",  StandardScaler()),
@@ -125,7 +105,6 @@ def fit_coxnet(X_tr, t_tr, e_tr, l1_ratio: float = 0.5, seed: int = SEED):
         return None
     alphas = pipe_path.named_steps["cox"].alphas_
 
-    # 2. CV interne pour choisir alpha
     inner_cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=seed)
     cv_scores = np.zeros(len(alphas))
     for tr, va in inner_cv.split(X_tr, e_tr):
@@ -170,9 +149,6 @@ def coxnet_predict(pipe, X, alpha_idx: int | None = None) -> np.ndarray:
     return pipe.predict(X, alpha=alphas[alpha_idx])
 
 
-# ---------------------------------------------------------------------------
-# RSF — plus conservateur
-# ---------------------------------------------------------------------------
 def fit_rsf(X_tr, t_tr, e_tr, params=None, seed=SEED):
     default = dict(
         n_estimators=200,
@@ -198,9 +174,6 @@ def rsf_predict(pipe, X):
     return pipe.predict(X)
 
 
-# ---------------------------------------------------------------------------
-# Utilitaires
-# ---------------------------------------------------------------------------
 def _rank_normalize(x: np.ndarray) -> np.ndarray:
     order = np.argsort(np.argsort(x))
     return order / max(1, len(x) - 1)
@@ -211,10 +184,6 @@ def _optimize_weights_global(
     e: np.ndarray,
     t: np.ndarray,
 ) -> dict[str, float]:
-    """
-    Optimise les poids UNE SEULE FOIS sur TOUS les OOF.
-    Beaucoup plus stable que l'optimisation par fold.
-    """
     model_names = list(oof_preds.keys())
     n = len(model_names)
     ranked = {k: _rank_normalize(v) for k, v in oof_preds.items()}
@@ -223,7 +192,6 @@ def _optimize_weights_global(
     best_c = 0.0
     steps = np.arange(0, 1.05, 0.05)
 
-    # Coordinate descent - 5 passes pour convergence
     weights = np.ones(n) / n
     for _pass in range(5):
         for i in range(n):
@@ -249,9 +217,6 @@ def _optimize_weights_global(
     return {model_names[i]: float(best_weights[i]) for i in range(n)}, best_c
 
 
-# ---------------------------------------------------------------------------
-# CV stratifié + ensemble avec poids GLOBAUX
-# ---------------------------------------------------------------------------
 def stratified_cv_ensemble(
     X: pd.DataFrame,
     t: np.ndarray,
@@ -266,14 +231,12 @@ def stratified_cv_ensemble(
     n_train = len(X)
     n_test = len(X_test)
 
-    # Collecter TOUTES les prédictions OOF par modèle
     oof_gbsa = np.zeros(n_train)
     oof_xgb  = np.zeros(n_train)
     oof_cox  = np.zeros(n_train)
     oof_rsf  = np.zeros(n_train)
     cox_valid = True
 
-    # Prédictions test accumulées par fold
     test_gbsa = np.zeros(n_test)
     test_xgb  = np.zeros(n_test)
     test_cox  = np.zeros(n_test)
@@ -300,13 +263,11 @@ def stratified_cv_ensemble(
         t_tr_full = np.concatenate([t_tr, t_val])
         e_tr_full = np.concatenate([e_tr, e_val])
 
-        # Entraîner les modèles
         gbsa_m = fit_gbsa(X_tr_full, t_tr_full, e_tr_full, seed=seed + fold)
         xgb_m  = fit_xgb_cox(X_tr, t_tr, e_tr, X_val, t_val, e_val, seed=seed + fold)
         cox_m  = fit_coxnet(X_tr_full, t_tr_full, e_tr_full, seed=seed + fold)
         rsf_m  = fit_rsf(X_tr_full, t_tr_full, e_tr_full, seed=seed + fold)
 
-        # Prédictions OOF
         oof_gbsa[te_idx] = gbsa_predict(gbsa_m, X_te)
         oof_xgb[te_idx]  = xgb_predict_risk(xgb_m, X_te)
         r_cox = coxnet_predict(cox_m, X_te)
@@ -316,7 +277,6 @@ def stratified_cv_ensemble(
             cox_valid = False
         oof_rsf[te_idx]  = rsf_predict(rsf_m, X_te)
 
-        # Prédictions test (moyennées sur folds)
         test_gbsa += gbsa_predict(gbsa_m, X_test) / n_splits
         test_xgb  += xgb_predict_risk(xgb_m, X_test) / n_splits
         rt_cox = coxnet_predict(cox_m, X_test)
@@ -324,7 +284,6 @@ def stratified_cv_ensemble(
             test_cox += rt_cox / n_splits
         test_rsf  += rsf_predict(rsf_m, X_test) / n_splits
 
-        # Scores par fold
         c_gbsa, *_ = concordance_index_censored(e_te.astype(bool), t_te, oof_gbsa[te_idx])
         c_xgb,  *_ = concordance_index_censored(e_te.astype(bool), t_te, oof_xgb[te_idx])
         c_rsf,  *_ = concordance_index_censored(e_te.astype(bool), t_te, oof_rsf[te_idx])
@@ -341,7 +300,6 @@ def stratified_cv_ensemble(
                   f"gbsa={c_gbsa:.4f}  xgb={c_xgb:.4f}  "
                   f"cox={c_cox:.4f}  rsf={c_rsf:.4f}")
 
-    # --- Stacking meta-learner (remplace la pondération linéaire) ---
     oof_preds = {"gbsa": oof_gbsa, "xgb": oof_xgb, "rsf": oof_rsf}
     test_preds = {"gbsa": test_gbsa, "xgb": test_xgb, "rsf": test_rsf}
     if cox_valid:
@@ -355,7 +313,6 @@ def stratified_cv_ensemble(
     if verbose:
         print(f"  Stacking OOF C-index = {c_oof:.4f}")
 
-    # Vérifier les scores par fold pour l'ensemble
     for fold, (_, te_idx) in enumerate(cv.split(X, e)):
         c_ens, *_ = concordance_index_censored(
             e[te_idx].astype(bool), t[te_idx], oof_ens[te_idx]
@@ -371,9 +328,6 @@ def stratified_cv_ensemble(
     return oof_ens, test_ens, c_oof, scores_per_model
 
 
-# ---------------------------------------------------------------------------
-# Multi-seed averaging
-# ---------------------------------------------------------------------------
 def multi_seed_ensemble(
     X: pd.DataFrame,
     t: np.ndarray,
